@@ -1,0 +1,92 @@
+name: Build ZTM KontrolEQ8
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Le plugin pour la MPC Sample (Linux aarch64)
+  build-aarch64:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v5
+
+      - name: Telecharger les en-tetes CLAP officiels
+        uses: actions/checkout@v5
+        with:
+          repository: free-audio/clap
+          ref: 1.2.2
+          path: third_party/clap
+
+      - name: Installer la toolchain ARM64 et CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      - name: Configurer CMake (Linux aarch64)
+        run: |
+          cmake -B build-aarch64 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
+
+      - name: Compiler le plugin CLAP
+        run: cmake --build build-aarch64
+
+      - name: Verifier les symboles et bibliotheques requises
+        run: |
+          aarch64-linux-gnu-readelf -d "build-aarch64/ZTM KontrolEQ8.clap" | grep NEEDED
+          aarch64-linux-gnu-nm -D "build-aarch64/ZTM KontrolEQ8.clap" | grep clap_entry
+
+      - name: Preparer le dossier d'installation ZTM KontrolEQ8
+        run: |
+          mkdir -p "install/ZTM KontrolEQ8"
+          cp "build-aarch64/ZTM KontrolEQ8.clap" "install/ZTM KontrolEQ8/"
+          cp LICENSE "install/ZTM KontrolEQ8/LICENSE"
+          printf 'Copier ce dossier "ZTM KontrolEQ8" dans Melodee/Plugins/ sur la carte.\n' > "install/ZTM KontrolEQ8/LISEZ-MOI.txt"
+
+      - name: Publier l'artefact ZTM KontrolEQ8 (le dossier et son fichier .clap)
+        uses: actions/upload-artifact@v5
+        with:
+          name: ZTM KontrolEQ8
+          path: install
+
+  # Tests du moteur + captures d'ecran de l'interface (plugin natif x86-64, charge comme le ferait l'hote)
+  checks:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v5
+
+      - name: Telecharger les en-tetes CLAP officiels
+        uses: actions/checkout@v5
+        with:
+          repository: free-audio/clap
+          ref: 1.2.2
+          path: third_party/clap
+
+      - name: Tests du moteur DSP (EQ, Mid/Side, analyseur)
+        run: |
+          mkdir -p build
+          g++ -std=c++17 -O2 -Wall -Wextra tests/dsp_test.cpp -o build/dsp_test
+          ./build/dsp_test
+
+      - name: Compiler le plugin natif et l'outil de rendu
+        run: |
+          g++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -Isrc -Ithird_party/clap/include src/kontroleq_clap.cpp -o build/ztm.clap -pthread
+          g++ -std=c++17 -O2 -Wall -Wextra -Ithird_party/clap/include tools/render.cpp -o build/render -ldl -pthread
+
+      - name: Jouer le plugin (controles, pages, spectre) et capturer l'ecran
+        run: |
+          mkdir -p build/shots
+          ./build/render ./build/ztm.clap build/shots
+
+      - name: Publier les captures d'ecran
+        uses: actions/upload-artifact@v5
+        with:
+          name: ZTM-KontrolEQ8-screens
+          path: build/shots/*.png
